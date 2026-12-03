@@ -173,6 +173,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 11. **Mongo CI test image security fixes**<br/>
    Updates all Mongo test fixtures to `mongo:8.0.38` for patched Brotli libraries
    and removal of the G3/AAA trust anchors affected by the eMudhra incident. @RSchwierzinski
+12. **Restore ISO calendar dates from Mongo value records**<br/>
+   Typed step data, step metadata and job parameters now restore ISO date strings as
+   `LocalDate` in current records and legacy type maps. Existing BSON dates remain readable.
+   @tk-lise
 
 ### Removed
 

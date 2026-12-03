@@ -1,7 +1,9 @@
 package de.lise.fluxflow.mongo.security.production
 
 import com.mongodb.client.model.Filters.eq
+import com.mongodb.client.model.Updates.combine
 import com.mongodb.client.model.Updates.set
+import com.mongodb.client.model.Updates.unset
 import de.lise.fluxflow.mongo.generic.ValueTypeConversionException
 import de.lise.fluxflow.mongo.generic.SimpleType
 import de.lise.fluxflow.mongo.security.fixtures.MODEL_TYPE_ALIAS
@@ -33,6 +35,7 @@ import java.time.LocalTime
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.format.DateTimeParseException
 import java.util.Date
 import java.util.UUID
 
@@ -58,7 +61,8 @@ abstract class AbstractProductionMongoJavaTimeIT {
         val values = listOf(LocalDate.of(2026, 10, 6), LocalTime.of(10, 15, 30),
             LocalDateTime.of(2026, 10, 6, 10, 15, 30))
         values.forEach { value ->
-            listOf("2026-10-06", 1, 1L, true).forEach { invalid ->
+            val invalidText = if (value is LocalDate) "2026-02-29" else "2026-10-06"
+            listOf(invalidText, 1, 1L, true).forEach { invalid ->
                 listOf("dataEntries", "metadataEntries").forEach { container ->
                     val records = mapOf("scalar" to value)
                     val step = StepData(ObjectId().toHexString(), UUID.randomUUID().toString(), "time-step", "1",
@@ -83,6 +87,93 @@ abstract class AbstractProductionMongoJavaTimeIT {
                 }, TypeRole.VALUE, alias)
             }
         }
+    }
+
+    @Test
+    fun `ISO LocalDate snapshots restore current and legacy step and job records`() {
+        val date = LocalDate.of(2026, 3, 29)
+        val leapDay = LocalDate.of(2024, 2, 29)
+        val values = mapOf("scalar" to date, "collection" to listOf(date, leapDay))
+        val workflow = WorkflowIdentifier(UUID.randomUUID().toString())
+        val step = StepData(
+            ObjectId().toHexString(), workflow.value, "time-step", "1", values, Status.Active, values,
+        )
+        val job = JobData(
+            ObjectId().toHexString(), workflow.value, "time-job", values,
+            Instant.parse("2026-03-29T12:00:00Z"), null, JobStatus.Scheduled,
+        )
+        steps.create(step)
+        jobs.create(job)
+
+        val stepCollection = host.getCollection(host.getCollectionName(StepDocument::class.java))
+        val jobCollection = host.getCollection(host.getCollectionName(JobDocument::class.java))
+        val stepFilter = eq("_id", ObjectId(step.id))
+        val jobFilter = eq("_id", ObjectId(job.id))
+        val isoDate = "2026-03-29"
+        val isoDates = listOf("2026-03-29", "2024-02-29")
+        fun dateUpdates(path: String) = listOf(
+            set("$path.scalar", isoDate),
+            set("$path.collection", isoDates),
+        )
+
+        val stepPaths = listOf("data", "metadata", "dataEntries.values", "metadataEntries.values")
+        val jobPaths = listOf("parameters", "parameterEntries.values")
+        stepCollection.updateOne(stepFilter, combine(stepPaths.flatMap { dateUpdates(it) }))
+        jobCollection.updateOne(jobFilter, combine(jobPaths.flatMap { dateUpdates(it) }))
+
+        fun assertIsoValues(raw: Document, paths: List<String>) {
+            paths.forEach { path ->
+                assertThat(raw.getEmbedded(path.split('.'), Document::class.java))
+                    .containsEntry("scalar", isoDate)
+                    .containsEntry("collection", isoDates)
+            }
+        }
+
+        fun assertRestored(stepValuePaths: List<String>, jobValuePaths: List<String>) {
+            val stepSnapshot = requireNotNull(stepCollection.find(stepFilter).first())
+            assertIsoValues(stepSnapshot, stepValuePaths)
+            assertThat(steps.findForWorkflowAndId(workflow, StepIdentifier(step.id))).isEqualTo(step)
+            assertThat(stepCollection.find(stepFilter).first()).isEqualTo(stepSnapshot)
+
+            val jobSnapshot = requireNotNull(jobCollection.find(jobFilter).first())
+            assertIsoValues(jobSnapshot, jobValuePaths)
+            assertThat(jobs.findForWorkflowAndId(workflow, JobIdentifier(job.id))).isEqualTo(job)
+            assertThat(jobCollection.find(jobFilter).first()).isEqualTo(jobSnapshot)
+        }
+
+        assertRestored(stepPaths, jobPaths)
+        stepCollection.updateOne(stepFilter, combine(unset("dataEntries"), unset("metadataEntries")))
+        jobCollection.updateOne(jobFilter, unset("parameterEntries"))
+        assertRestored(listOf("data", "metadata"), listOf("parameters"))
+    }
+
+    @Test
+    fun `invalid ISO LocalDate snapshots are rejected without changing BSON`() {
+        val workflow = WorkflowIdentifier(UUID.randomUUID().toString())
+        val step = StepData(
+            ObjectId().toHexString(), workflow.value, "time-step", "1",
+            mapOf("scalar" to LocalDate.of(2026, 3, 29)), Status.Active, emptyMap(),
+        )
+        steps.create(step)
+        val collection = host.getCollection(host.getCollectionName(StepDocument::class.java))
+        val filter = eq("_id", ObjectId(step.id))
+        collection.updateOne(filter, combine(
+            set("dataEntries.values.scalar", "2026-02-29"),
+            set("data.scalar", "2026-02-29"),
+        ))
+
+        fun assertRejected() {
+            val snapshot = requireNotNull(collection.find(filter).first())
+            assertThatThrownBy { steps.findForWorkflowAndId(workflow, StepIdentifier(step.id)) }
+                .isExactlyInstanceOf(ValueTypeConversionException::class.java)
+                .hasMessageContaining("values[scalar]")
+                .hasCauseInstanceOf(DateTimeParseException::class.java)
+            assertThat(collection.find(filter).first()).isEqualTo(snapshot)
+        }
+
+        assertRejected()
+        collection.updateOne(filter, unset("dataEntries"))
+        assertRejected()
     }
 
     @Test fun `legacy builtins only converter has no host date zone bridge`() {

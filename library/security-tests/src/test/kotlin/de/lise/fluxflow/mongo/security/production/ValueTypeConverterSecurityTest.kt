@@ -14,6 +14,9 @@ import de.lise.fluxflow.mongo.generic.record.TypeRecord
 import de.lise.fluxflow.mongo.generic.record.TypeRecordEntry
 import de.lise.fluxflow.mongo.generic.record.TypeReference
 import de.lise.fluxflow.mongo.generic.record.TypedRecords
+import de.lise.fluxflow.mongo.security.fixtures.MODEL_TYPE_ALIAS
+import de.lise.fluxflow.mongo.security.fixtures.SecurityTestWorkflowModel
+import de.lise.fluxflow.mongo.security.fixtures.securityTestEntry
 import de.lise.fluxflow.reflection.types.TypeManifestEntry
 import de.lise.fluxflow.reflection.types.TypeManifestException
 import de.lise.fluxflow.reflection.types.TypeRegistry
@@ -24,6 +27,8 @@ import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.springframework.context.support.GenericApplicationContext
 import java.time.Instant
+import java.time.LocalDate
+import java.time.format.DateTimeParseException
 import java.net.InetAddress
 import java.net.URL
 import java.net.URLConnection
@@ -200,6 +205,64 @@ class ValueTypeConverterSecurityTest {
                 assertThatThrownBy { ValueTypeConverter.builtInsOnly().assertType(SimpleType(type), source) }
                     .describedAs("Invalid source '%s' for %s", source, type)
                     .isExactlyInstanceOf(ValueTypeConversionException::class.java)
+            }
+        }
+    }
+
+    @Test
+    fun `ISO LocalDate strings restore through current and legacy typed records`() {
+        val converter = ValueTypeConverter.builtInsOnly()
+        val date = LocalDate.of(2026, 3, 29)
+        val leapDay = LocalDate.of(2024, 2, 29)
+        val expected = mapOf(
+            "scalar" to date,
+            "list" to listOf(date, leapDay),
+            "native" to leapDay,
+            "nullable" to null,
+            "untyped" to mapOf("date" to "2026-03-29"),
+        )
+        val stored = expected + mapOf(
+            "scalar" to "2026-03-29",
+            "list" to listOf("2026-03-29", "2024-02-29"),
+        )
+        val current = TypedRecords.fromData(expected).copy(values = stored)
+        val legacy = expected.mapValues { TypeSpec.fromValue(it.value) }
+
+        assertThat(current.toTypeSafeData(converter)).isEqualTo(expected)
+        assertThat(converter.toTypeSafeData(legacy, stored)).isEqualTo(expected)
+        assertThat(converter.assertType(SimpleType(LocalDate::class), leapDay)).isSameAs(leapDay)
+    }
+
+    @Test
+    fun `LocalDate ISO parsing rejects invalid dates and scalar shapes`() {
+        val converter = ValueTypeConverter.builtInsOnly()
+        val types = mapOf("calendarDay" to SimpleType(LocalDate::class))
+        val invalidStrings = listOf("2026-02-29", "2026-13-01", "2026-3-9", "29.03.2026", "2026-03-29T00:00:00Z", "")
+        invalidStrings.forEach { invalid ->
+            assertThatThrownBy { converter.toTypeSafeData(types, mapOf("calendarDay" to invalid)) }
+                .describedAs("Invalid ISO LocalDate '%s'", invalid)
+                .isExactlyInstanceOf(ValueTypeConversionException::class.java)
+                .hasMessageContaining("values[calendarDay]")
+                .hasCauseInstanceOf(DateTimeParseException::class.java)
+        }
+        listOf(42, true).forEach { invalid ->
+            assertThatThrownBy { converter.toTypeSafeData(types, mapOf("calendarDay" to invalid)) }
+                .isExactlyInstanceOf(ValueTypeConversionException::class.java)
+        }
+    }
+
+    @Test
+    fun `ISO LocalDate parsing does not bypass VALUE type checks`() {
+        val converter = ValueTypeConverter(registry(
+            securityTestEntry(TypeRole.MODEL, MODEL_TYPE_ALIAS, SecurityTestWorkflowModel::class.java.name),
+        ))
+        listOf("unknown.calendar-date", MODEL_TYPE_ALIAS).forEach { key ->
+            listOf("2026-03-29", "2026-02-29").forEach { source ->
+                val failure = org.junit.jupiter.api.assertThrows<UnknownTypeException> {
+                    converter.assertType(SimpleType(key), source)
+                }
+                assertThat(failure.role).isEqualTo(TypeRole.VALUE)
+                assertThat(failure.key).isEqualTo(key)
             }
         }
     }
