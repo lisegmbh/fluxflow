@@ -430,6 +430,7 @@ class ValueTypeConverter private constructor(
                 when (type) {
                     Duration::class -> Duration.parse(value)
                     Period::class -> Period.parse(value)
+                    LocalDate::class -> LocalDate.parse(value)
                     ZoneId::class -> ZoneId.of(value)
                     ZoneOffset::class -> ZoneOffset.of(value)
                     URI::class -> URI(value)
