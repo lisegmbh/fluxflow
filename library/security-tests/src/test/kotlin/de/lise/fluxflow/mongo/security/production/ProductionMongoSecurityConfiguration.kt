@@ -17,6 +17,9 @@ import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Primary
 import org.springframework.core.annotation.Order
+import org.springframework.core.convert.converter.Converter
+import org.springframework.data.convert.ReadingConverter
+import org.springframework.data.convert.WritingConverter
 import org.springframework.data.mongodb.core.convert.DefaultMongoTypeMapper
 import org.springframework.data.mongodb.core.convert.MappingMongoConverter
 import org.springframework.data.mongodb.core.convert.MongoCustomConversions
@@ -24,6 +27,7 @@ import org.springframework.data.mongodb.core.MongoTemplate
 import org.springframework.data.mongodb.repository.config.EnableMongoRepositories
 import org.springframework.data.mapping.callback.EntityCallbacks
 import org.springframework.data.mongodb.core.mapping.event.AfterConvertCallback
+import java.time.LocalDate
 import java.util.concurrent.CopyOnWriteArrayList
 
 @TestConfiguration
@@ -84,9 +88,14 @@ open class ProductionMongoSecurityConfiguration {
         @Value("\${fluxflow.security.test.mapped-status:false}") mappedStatus: Boolean,
         @Value("\${fluxflow.security.test.numeric-decimal128:false}") numericDecimal128: Boolean,
         @Value("\${fluxflow.security.test.native-java-time:false}") nativeJavaTime: Boolean,
+        @Value("\${fluxflow.security.test.iso-local-date:false}") isoLocalDate: Boolean,
     ): MongoCustomConversions =
         MongoCustomConversions.create { adapter ->
             if (nativeJavaTime) adapter.useNativeDriverJavaTimeCodecs()
+            if (isoLocalDate) {
+                adapter.registerConverter(IsoLocalDateWriter)
+                adapter.registerConverter(IsoLocalDateReader)
+            }
             if (numericDecimal128) {
                 adapter.bigDecimal(MongoCustomConversions.BigDecimalRepresentation.DECIMAL128)
             }
@@ -119,6 +128,16 @@ open class ProductionMongoSecurityConfiguration {
             return bean
         }
     }
+}
+
+@WritingConverter
+private object IsoLocalDateWriter : Converter<LocalDate, String> {
+    override fun convert(source: LocalDate): String = source.toString()
+}
+
+@ReadingConverter
+private object IsoLocalDateReader : Converter<String, LocalDate> {
+    override fun convert(source: String): LocalDate = LocalDate.parse(source)
 }
 
 class MongoCustomizerInvocations {

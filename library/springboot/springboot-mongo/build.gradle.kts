@@ -23,6 +23,7 @@ extensions.configure<SecurityTestRequirements>("securityTests") {
         "de.lise.fluxflow.mongo.security.production.Boot3ProductionMongoNumericIT",
         "de.lise.fluxflow.mongo.security.production.Boot3ProductionMongoBuiltinValuesIT",
         "de.lise.fluxflow.mongo.security.production.Boot3ProductionMongoJavaTimeIT",
+        "de.lise.fluxflow.mongo.security.production.Boot3ProductionMongoIsoLocalDateIT",
         "de.lise.fluxflow.mongo.security.production.Boot3ProductionMongoNativeJavaTimeIT",
         "de.lise.fluxflow.mongo.security.production.Boot3ProductionMongoMigrationCopyIT",
         "de.lise.fluxflow.mongo.security.production.Boot3ProductionMongoCustomTypeKeyIT",

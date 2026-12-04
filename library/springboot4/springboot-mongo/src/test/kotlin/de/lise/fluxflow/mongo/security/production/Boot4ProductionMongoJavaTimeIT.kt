@@ -16,3 +16,9 @@ class Boot4ProductionMongoJavaTimeIT : AbstractProductionMongoJavaTimeIT()
     Boot4MongoIntegrationTestConfig::class, MongoConfiguration::class, ProductionMongoSecurityConfiguration::class,
 ])
 class Boot4ProductionMongoNativeJavaTimeIT : AbstractProductionMongoJavaTimeIT()
+
+@Boot4MongoIntegrationTest
+@SpringBootTest(properties = ["fluxflow.mongo.enabled=true", "fluxflow.security.test.iso-local-date=true"], classes = [
+    Boot4MongoIntegrationTestConfig::class, MongoConfiguration::class, ProductionMongoSecurityConfiguration::class,
+])
+class Boot4ProductionMongoIsoLocalDateIT : AbstractProductionMongoIsoLocalDateIT()
