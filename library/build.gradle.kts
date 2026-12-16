@@ -75,7 +75,7 @@ subprojects {
                 )
             }
             if (subProject.path.startsWith(":springboot4:")) {
-                mavenBom("org.springframework.security:spring-security-bom:7.0.9")
+                mavenBom("org.springframework.security:spring-security-bom:7.2.0")
             }
         }
     }
