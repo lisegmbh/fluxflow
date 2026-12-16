@@ -1,5 +1,5 @@
 plugins {
-    kotlin("jvm") version "2.4.21"
+    kotlin("jvm") version "2.5.0"
     id("org.jetbrains.dokka") version "2.3.1"
     id("io.spring.dependency-management") version "1.1.7"
     id("com.vanniktech.maven.publish") version "0.37.0"
@@ -71,7 +71,7 @@ subprojects {
         imports {
             mavenBom("org.springframework.boot:spring-boot-dependencies:$springBootVersion") {
                 bomProperties(
-                    mapOf("kotlin.version" to "2.4.21")
+                    mapOf("kotlin.version" to "2.5.0")
                 )
             }
             if (subProject.path.startsWith(":springboot4:")) {
