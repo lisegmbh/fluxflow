@@ -71,7 +71,7 @@ subprojects {
         imports {
             mavenBom("org.springframework.boot:spring-boot-dependencies:$springBootVersion") {
                 bomProperties(
-                    mapOf("kotlin.version" to "2.4.21")
+                    mapOf("kotlin.version" to "2.5.0")
                 )
             }
             if (subProject.path.startsWith(":springboot4:")) {
