@@ -177,6 +177,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
    Typed step data, step metadata and job parameters now restore ISO date strings as
    `LocalDate` in current records and legacy type maps. Existing BSON dates remain readable.
    @tk-lise
+13. **FlowQuery sorting honors the Mongo field mapping**<br/>
+   Sort keys are now resolved through the mapping of the executing `MongoTemplate`, like filters
+   already were. Sorting on a property renamed by a `FieldNamingStrategy` or on an `@Id` property
+   that is not named `id` no longer falls back silently to `_id` order. Paged queries no longer
+   fail to read their total count when a `FieldNamingStrategy` is configured.
 
 ### Removed
 
