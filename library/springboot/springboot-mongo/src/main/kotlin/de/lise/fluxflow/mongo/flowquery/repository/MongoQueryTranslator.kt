@@ -8,6 +8,7 @@ import org.bson.Document
 import org.slf4j.LoggerFactory
 import org.springframework.data.mongodb.core.aggregation.Aggregation
 import org.springframework.data.mongodb.core.aggregation.AggregationOperation
+import org.springframework.data.mongodb.core.aggregation.AggregationOperationContext
 import kotlin.reflect.typeOf
 
 /**
@@ -102,7 +103,7 @@ internal class MongoQueryTranslator(private val compiler: MongoCompiler) {
      * Translates a [SortingOperation] into a Mongo `$sort` stage.
      */
     private fun toSorting(operation: SortingOperation): List<AggregationOperation> {
-        val sortSpec = operation.sorting.sorts.associate { sort ->
+        val sorts = operation.sorting.sorts.map { sort ->
             val token = compiler.compile(sort.expression).result
             val sortKey = toSortKey(operation, token)
             sortKey.toStatement() to when (sort.direction) {
@@ -110,14 +111,32 @@ internal class MongoQueryTranslator(private val compiler: MongoCompiler) {
                 SortDirection.Descending -> -1
             }
         }
-            .toMutableMap()
-            .also { it.putIfAbsent("_id", 1) }
 
-        return listOf(
-            Aggregation.stage(
-                Document(mapOf("\$sort" to Document(sortSpec)))
-            )
-        )
+        return listOf(SortStage(sorts))
+    }
+
+    /**
+     * A `$sort` stage whose keys are resolved by the aggregation context, so that they follow the
+     * mapping of the executing template exactly like the keys of a `$match` stage do.
+     *
+     * The unique `_id` tie-breaker is added after that resolution: only then is it known whether a
+     * sort key already targets `_id` (e.g. an `@Id` property that is not named `id`).
+     */
+    private class SortStage(private val sorts: List<Pair<String, Int>>) : AggregationOperation {
+        override fun getOperator(): String = "\$sort"
+
+        @Deprecated("Deprecated in AggregationOperation", ReplaceWith("toPipelineStages(context)"))
+        override fun toDocument(context: AggregationOperationContext): Document {
+            val sortSpec = Document()
+            sorts.forEach { (path, direction) -> sortSpec[context.getReference(path).raw] = direction }
+            sortSpec.putIfAbsent("_id", 1)
+            return Document(operator, sortSpec)
+        }
+
+        override fun toPipelineStages(context: AggregationOperationContext): List<Document> {
+            @Suppress("DEPRECATION")
+            return listOf(toDocument(context))
+        }
     }
 
     private fun toSortKey(operation: SortingOperation, token: MongoToken): StatementToken {
