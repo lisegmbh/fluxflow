@@ -677,3 +677,97 @@ Applications enforce mandatory authorization through a protected reader/service 
 filter argument has no default; the legacy FluxFlow overload is not an authorization boundary.
 No thread-local scope or consumption check is needed. Early returns without database calls
 are valid, and constraints can be passed explicitly across threads.
+
+## Querying application-defined Mongo collections
+
+FlowQuery is not limited to FluxFlow's own documents.
+With Mongo persistence enabled,
+FluxFlow registers a `MongoFlowQueryRepositoryFactory` bean
+that creates a FlowQuery repository for any document type of your application:
+
+```kotlin
+import de.fluxflow.flowquery.query.sorting.Sort.Companion.asc
+
+@Document(collection = "notes")
+data class NoteDocument(val id: String, val title: String, val priority: Int)
+
+@Repository
+class NoteRepository(factory: MongoFlowQueryRepositoryFactory) {
+    private val notes: MongoFlowQueryRepository<NoteDocument> = factory.create(NoteDocument::class)
+
+    fun findUrgent(pageIndex: Int): Page<NoteDocument> = notes.find {
+        where { get(NoteDocument::priority).isGreaterThan(3) }
+            .sort { get(NoteDocument::title).asc() }
+            .paged(pageIndex, 20)
+    }
+}
+```
+
+The repository reads the collection that Spring Data maps for the given type
+and executes on the application's `MongoTemplate`,
+so results are read with your own converters and type mapping.
+It supports the same filtering, sorting, projection, pagination
+and first/single lookups as the built-in repositories.
+
+### Migrating from QueryableRepositoryImpl
+
+Repositories built on the deprecated `de.lise.fluxflow.mongo.query` API
+needed a `DocumentFilter` per document type and a `QueryableRepositoryImpl` subclass:
+
+```kotlin
+// Before
+class NoteDocumentFilter(
+    private val title: MongoFilter<String>?,
+) : DocumentFilter<NoteDocument> {
+    override fun toCriteria(): Criteria = title?.apply(NoteDocument::title.name) ?: Criteria()
+}
+
+class QueryableNoteRepository(template: MongoTemplate) :
+    QueryableRepositoryImpl<NoteDocument, NoteDocumentFilter>(template, NoteDocument::class)
+
+val page = queryableNoteRepository.findAll(
+    Query.withFilter<NoteDocumentFilter, Sort>(NoteDocumentFilter(MongoEqualFilter("Groceries")))
+        .withPage(0, 20)
+)
+```
+
+With the factory, the filter class and the repository subclass are no longer needed:
+
+```kotlin
+// After
+val notes = factory.create(NoteDocument::class)
+
+val page = notes.find {
+    where { get(NoteDocument::title).isEqual("Groceries") }
+        .sort { get(NoteDocument::title).asc() }
+        .paged(0, 20)
+}
+```
+
+Both variants return a `de.lise.fluxflow.query.pagination.Page`.
+
+### Constraints and pipeline providers
+
+`create` returns the concrete `MongoFlowQueryRepository`,
+so `withConstraint(constraint)` is available on application repositories as well.
+A constrained view consults the application's ordered `FluxFlowMongoQueryPipelineProvider` beans
+with the document type and the constraint,
+exactly as described for [workflow queries](#mongo-workflow-query-pipeline-extensions):
+providers are resolved on each constrained execution,
+calls without a constraint do not consult them,
+and a constraint that no provider accepts fails with `QueryExecutionException`.
+
+```kotlin
+val visibleNotes = notes.withConstraint(constraint).find(FlowQuery.of<NoteDocument>())
+```
+
+Providers receive every root type,
+so a provider should return `null` for document types it does not handle.
+
+!!! warning "Limitation: type checks"
+    [`isType`](#istype) does not inspect your class hierarchy.
+    It compiles to an `$in` match on the type metadata field
+    against the keys and binary class names of the non-abstract `model` and `value` entries
+    of FluxFlow's trusted type registry that are assignable to the requested type.
+    A polymorphic application type that is not registered there, including the requested type itself,
+    contributes no value to that match, so its documents are not found.

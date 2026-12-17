@@ -10,6 +10,8 @@ import de.lise.fluxflow.mongo.flowquery.expression.compilation.MongoCompiler
 import de.lise.fluxflow.mongo.flowquery.expression.compilation.MongoCompilerConfig
 import de.lise.fluxflow.mongo.flowquery.expression.compilation.RegistrySubclassProvider
 import de.lise.fluxflow.mongo.flowquery.expression.compilation.SubclassProvider
+import de.lise.fluxflow.mongo.flowquery.repository.DefaultMongoFlowQueryRepositoryFactory
+import de.lise.fluxflow.mongo.flowquery.repository.MongoFlowQueryRepositoryFactory
 import de.lise.fluxflow.mongo.flowquery.repository.MongoQueryTranslator
 import de.lise.fluxflow.mongo.job.JobRepository
 import de.lise.fluxflow.mongo.job.JobMongoConfiguration
@@ -129,5 +131,15 @@ open class MongoConfiguration {
     @Bean
     internal open fun mongoQueryTranslator(mongoCompiler: MongoCompiler): MongoQueryTranslator {
         return MongoQueryTranslator(mongoCompiler)
+    }
+
+    /** Uses the application's template: FluxFlow's guarded template rejects application document types. */
+    @Bean("mongoFlowQueryRepositoryFactory")
+    internal open fun mongoFlowQueryRepositoryFactory(
+        hostTemplate: MongoTemplate,
+        queryTranslator: MongoQueryTranslator,
+        pipelineProviders: ObjectProvider<FluxFlowMongoQueryPipelineProvider>,
+    ): MongoFlowQueryRepositoryFactory = DefaultMongoFlowQueryRepositoryFactory(hostTemplate, queryTranslator) {
+        pipelineProviders.orderedStream().toList()
     }
 }

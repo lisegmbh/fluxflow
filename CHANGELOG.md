@@ -63,6 +63,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
    suppressed diagnostics are preserved. This addresses an in-memory diagnostic boundary and makes
    no remote denial-of-service claim.
    [PR #469](https://github.com/lisegmbh/fluxflow/pull/469) @RSchwierzinski
+3. **FlowQuery repositories for application-defined Mongo collections**<br/>
+   The new `MongoFlowQueryRepositoryFactory` bean creates a `MongoFlowQueryRepository` for any
+   application document type. It reads the collection Spring Data maps for that type through the
+   application's `MongoTemplate` and supports `withConstraint` with the application's
+   `FluxFlowMongoQueryPipelineProvider` beans. See
+   [Querying application-defined Mongo collections](docs/features/queries.md#querying-application-defined-mongo-collections).
+   [Issue #509](https://github.com/lisegmbh/fluxflow/issues/509)
 
 ### Changed
 1. **Update Spring Security dependency management for Spring Boot 4**<br/>
