@@ -12,6 +12,7 @@ import org.springframework.data.mapping.model.SnakeCaseFieldNamingStrategy
 import org.springframework.data.mongodb.core.MongoTemplate
 import org.springframework.data.mongodb.core.convert.MappingMongoConverter
 import org.springframework.data.mongodb.core.convert.NoOpDbRefResolver
+import org.springframework.data.mongodb.core.mapping.Field
 import org.springframework.data.mongodb.core.mapping.MongoMappingContext
 import org.springframework.data.mongodb.core.query.Query
 import kotlin.reflect.KClass
@@ -50,6 +51,8 @@ abstract class AbstractMongoSortFieldMappingIT {
             }
         )
         template.insertAll(listOf("a", "b", "c").map { KeyedDocument(it) })
+        template.findAllAndRemove(Query(), AliasedDocument::class.java)
+        template.insertAll(listOf(AliasedDocument("a", priority = 2, score = 1), AliasedDocument("b", priority = 1, score = 2)))
     }
 
     @Test
@@ -84,6 +87,16 @@ abstract class AbstractMongoSortFieldMappingIT {
     }
 
     @Test
+    fun `sorting should apply a field alias only once`() {
+        // `priority` is stored as `score`, which is also the name of another property.
+        val result = repository(AliasedDocument::class).find {
+            sort { get(AliasedDocument::priority).asc() }
+        }
+
+        assertThat(result.items.map { it.priority }).containsExactly(1, 2)
+    }
+
+    @Test
     fun `sorting after a projection should keep working`() {
         val result = repository(RankedDocument::class).find(
             RankedDetails::class.java,
@@ -106,4 +119,10 @@ abstract class AbstractMongoSortFieldMappingIT {
     data class RankedDetails(val sortRank: Int, val rank: Int = sortRank)
 
     data class KeyedDocument(@Id val key: String)
+
+    data class AliasedDocument(
+        val id: String,
+        @Field("score") val priority: Int,
+        @Field("points") val score: Int,
+    )
 }

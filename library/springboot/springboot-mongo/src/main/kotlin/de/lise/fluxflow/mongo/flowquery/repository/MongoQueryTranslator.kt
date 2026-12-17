@@ -104,31 +104,61 @@ internal class MongoQueryTranslator(private val compiler: MongoCompiler) {
      */
     private fun toSorting(operation: SortingOperation): List<AggregationOperation> {
         val sorts = operation.sorting.sorts.map { sort ->
-            val token = compiler.compile(sort.expression).result
-            val sortKey = toSortKey(operation, token)
-            sortKey.toStatement() to when (sort.direction) {
-                SortDirection.Ascending -> 1
-                SortDirection.Descending -> -1
-            }
+            val sortKey = toSortKey(operation, compiler.compile(sort.expression).result)
+            SortKey(
+                statement = sortKey.toStatement(),
+                propertyPath = propertyPath(sortKey),
+                direction = when (sort.direction) {
+                    SortDirection.Ascending -> 1
+                    SortDirection.Descending -> -1
+                },
+            )
         }
 
         return listOf(SortStage(sorts))
     }
 
+    /** The dot path of Kotlin property names, or `null` if [token] is not a plain property chain. */
+    private fun propertyPath(token: StatementToken): String? {
+        return when (token) {
+            is RootToken -> ""
+            is PropertyToken -> propertyPath(token.instance)?.let { parent ->
+                if (parent.isEmpty()) token.property.name else "$parent.${token.property.name}"
+            }
+
+            else -> null
+        }
+    }
+
+    /**
+     * @param statement the field path derived from reflection, as used by every other stage
+     * @param propertyPath the unresolved property path, if the sort key is a plain property chain
+     */
+    private class SortKey(val statement: String, val propertyPath: String?, val direction: Int)
+
     /**
      * A `$sort` stage whose keys are resolved by the aggregation context, so that they follow the
      * mapping of the executing template exactly like the keys of a `$match` stage do.
      *
+     * The context resolves the original property path, never the [SortKey.statement]: that one may
+     * already carry a `@Field` alias, which the context would read as a property name and map again.
+     * Where the context has no mapping for the path, the statement is used as before.
+     *
      * The unique `_id` tie-breaker is added after that resolution: only then is it known whether a
      * sort key already targets `_id` (e.g. an `@Id` property that is not named `id`).
      */
-    private class SortStage(private val sorts: List<Pair<String, Int>>) : AggregationOperation {
+    private class SortStage(private val sorts: List<SortKey>) : AggregationOperation {
         override fun getOperator(): String = "\$sort"
 
         @Deprecated("Deprecated in AggregationOperation", ReplaceWith("toPipelineStages(context)"))
         override fun toDocument(context: AggregationOperationContext): Document {
             val sortSpec = Document()
-            sorts.forEach { (path, direction) -> sortSpec[context.getReference(path).raw] = direction }
+            sorts.forEach { sort ->
+                val mapped = sort.propertyPath
+                    ?.let { context.getReference(it).raw }
+                    ?.takeIf { it != sort.propertyPath }
+                sortSpec[mapped ?: sort.statement] = sort.direction
+            }
             sortSpec.putIfAbsent("_id", 1)
             return Document(operator, sortSpec)
         }
