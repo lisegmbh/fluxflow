@@ -4,6 +4,7 @@ import de.fluxflow.flowquery.expression.*
 import de.fluxflow.flowquery.expression.compilation.CompilationException
 import de.fluxflow.flowquery.expression.compilation.CompilationResult
 import de.fluxflow.flowquery.expression.compilation.ExpressionCompiler
+import de.fluxflow.flowquery.query.QueryExecutionException
 import de.lise.fluxflow.mongo.flowquery.expression.compilation.mapping.MongoCompilerMapper
 import de.lise.fluxflow.mongo.flowquery.expression.compilation.mapping.MongoCompilerMapperImpl
 import de.lise.fluxflow.mongo.flowquery.expression.compilation.token.*
@@ -13,7 +14,9 @@ import org.slf4j.LoggerFactory
 internal class MongoCompiler(
     private val subclassProvider: SubclassProvider,
     private val expressionMapper: MongoCompilerMapper = MongoCompilerMapperImpl(),
-    private val config: MongoCompilerConfig = MongoCompilerConfig()
+    private val config: MongoCompilerConfig = MongoCompilerConfig(),
+    /** FluxFlow's own queries keep matching nothing; application repositories fail instead. */
+    private val rejectUnmatchableTypeChecks: Boolean = false,
 ) : ExpressionCompiler<MongoToken> {
 
     
@@ -29,6 +32,9 @@ internal class MongoCompiler(
                 logger.trace("Successfully compiled expression {} to MongoDB token: {}", mappedExpression, result)
             }
             CompilationResult(result)
+        } catch (e: QueryExecutionException) {
+            // Already describes the problem to the caller; wrapping would hide the type.
+            throw e
         } catch (e: Exception) {
             logger.error("Failed to compile expression: {}", mappedExpression, e)
             throw CompilationException(mappedExpression, mappedExpression, "Compilation failed: ${e.message}")
@@ -71,6 +77,16 @@ internal class MongoCompiler(
         val aliases = if (subclassProvider is TypeAliasProvider)
             subclassProvider.findTypeAliases(current.requiredType)
         else subclassProvider.findSubclasses(current.requiredType).map { it.name }
+        if (rejectUnmatchableTypeChecks && aliases.isEmpty()) {
+            // An empty $in matches no document, and all of them when negated.
+            val typeName = current.requiredType.java.name
+            val hint = if (subclassProvider is RegistrySubclassProvider) {
+                " Register $typeName or its concrete subtypes as model or value types in the FluxFlow type registry."
+            } else ""
+            throw QueryExecutionException(
+                "Cannot filter by type $typeName: no known concrete type is assignable to it.$hint"
+            )
+        }
         val instanceToken = doCompile(root, current.instance).asStatementToken(root, current.instance)
 
         return StatementOperationToken(

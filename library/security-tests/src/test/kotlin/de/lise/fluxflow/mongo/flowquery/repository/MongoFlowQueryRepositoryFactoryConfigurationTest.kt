@@ -6,6 +6,7 @@ import de.lise.fluxflow.mongo.FluxFlowMongoAccess
 import de.lise.fluxflow.mongo.FluxFlowMongoQueryPipelineProvider
 import de.lise.fluxflow.mongo.FluxFlowMongoTypeAliases
 import de.lise.fluxflow.mongo.MongoConfiguration
+import de.lise.fluxflow.mongo.flowquery.expression.compilation.SubclassProvider
 import java.util.function.Supplier
 import org.assertj.core.api.Assertions.assertThat
 import org.bson.Document
@@ -39,11 +40,14 @@ class MongoFlowQueryRepositoryFactoryConfigurationTest {
                     AggregationResults(emptyList<Note>(), Document())
             }
             val typeAliases = mock<FluxFlowMongoTypeAliases> { on { rootTypes } doReturn emptySet() }
-            val access = mock<FluxFlowMongoAccess> { on { this.typeAliases } doReturn typeAliases }
+            val access = mock<FluxFlowMongoAccess> {
+                on { this.typeAliases } doReturn typeAliases
+                on { typeKey } doReturn "_class"
+            }
             val view = MongoConfiguration()
                 .mongoFlowQueryRepositoryFactory(
                     template,
-                    mock<MongoQueryTranslator>(),
+                    mock<SubclassProvider>(),
                     access,
                     context.getBeanProvider(FluxFlowMongoQueryPipelineProvider::class.java),
                 )

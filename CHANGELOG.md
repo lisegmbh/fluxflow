@@ -189,6 +189,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
    already were. Sorting on a property renamed by a `FieldNamingStrategy` or on an `@Id` property
    that is not named `id` no longer falls back silently to `_id` order. Paged queries no longer
    fail to read their total count when a `FieldNamingStrategy` is configured.
+14. **`isType` on application-defined Mongo collections fails instead of silently matching nothing**<br/>
+   On repositories created by `MongoFlowQueryRepositoryFactory`, an `isType` filter that no
+   registered concrete type can satisfy now fails with a `QueryExecutionException` naming the
+   type. It previously compiled to a match that could never succeed, or always succeeded when
+   negated. Register the concrete subtypes as `value` entries to query them; a type stored under
+   a Spring Data `@TypeAlias` needs that alias as its registered key. FluxFlow's own queries are
+   unchanged. See [isType](docs/features/queries.md#istype).
+   [Issue #512](https://github.com/lisegmbh/fluxflow/issues/512)
 
 ### Removed
 

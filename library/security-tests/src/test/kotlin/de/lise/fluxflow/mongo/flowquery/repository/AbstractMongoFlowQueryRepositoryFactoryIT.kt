@@ -1,5 +1,6 @@
 package de.lise.fluxflow.mongo.flowquery.repository
 
+import de.fluxflow.flowquery.expression.ExpressionExtensions.Types.isType
 import de.fluxflow.flowquery.query.FlowQuery
 import de.fluxflow.flowquery.query.QueryConstraint
 import de.fluxflow.flowquery.query.QueryExecutionException
@@ -11,6 +12,9 @@ import de.lise.fluxflow.mongo.migration.MigrationDocument
 import de.lise.fluxflow.mongo.step.StepDocument
 import de.lise.fluxflow.mongo.step.definition.StepDefinitionDocument
 import de.lise.fluxflow.mongo.workflow.WorkflowDocument
+import de.lise.fluxflow.reflection.types.TypeRegistration
+import de.lise.fluxflow.reflection.types.TypeRole
+import de.lise.fluxflow.springboot.types.TypeRegistrationContributor
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.bson.Document
@@ -55,10 +59,10 @@ abstract class AbstractMongoFlowQueryRepositoryFactoryIT {
         // Inserted out of order, so ordered expectations depend on the explicit sorting.
         hostTemplate.insertAll(
             listOf(
-                NoteDocument("n1", "Charlie", 3, false, NoteDetails("charlie")),
-                NoteDocument("n2", "Alpha", 1, false, NoteDetails("alpha")),
-                NoteDocument("n3", "Echo", 5, true, NoteDetails("echo")),
-                NoteDocument("n4", "Bravo", 2, false, NoteDetails("bravo")),
+                NoteDocument("n1", "Charlie", 3, false, NoteDetails("charlie"), ImageAttachment("charlie.png")),
+                NoteDocument("n2", "Alpha", 1, false, NoteDetails("alpha"), FileAttachment("alpha.txt")),
+                NoteDocument("n3", "Echo", 5, true, NoteDetails("echo"), AudioAttachment("echo.mp3")),
+                NoteDocument("n4", "Bravo", 2, false, NoteDetails("bravo"), VideoAttachment("bravo.mp4")),
                 NoteDocument("n5", "Delta", 4, false, NoteDetails("delta")),
             )
         )
@@ -213,6 +217,38 @@ abstract class AbstractMongoFlowQueryRepositoryFactoryIT {
         assertThat(afterAggregation).contains(NoteDocument::class.java)
     }
 
+    @Test
+    fun `type filter matches a registered application type written through the host template`() {
+        // Act
+        val images = notes.find { where { get(NoteDocument::attachment).isType(ImageAttachment::class) } }
+
+        // Assert
+        assertThat(images.items.map { it.id }).containsExactly("n1")
+    }
+
+    @Test
+    fun `type filter on an application type missing from the type registry fails naming the type`() {
+        // Act & Assert
+        assertThatThrownBy { notes.find { where { get(NoteDocument::attachment).isType(FileAttachment::class) } } }
+            .isInstanceOf(QueryExecutionException::class.java)
+            .hasMessageContaining(FileAttachment::class.java.name)
+    }
+
+    @Test
+    fun `type filter matches a TypeAlias type only when the alias is its registered key`() {
+        // Act
+        val audio = notes.find { where { get(NoteDocument::attachment).isType(AudioAttachment::class) } }
+        val video = notes.find { where { get(NoteDocument::attachment).isType(VideoAttachment::class) } }
+
+        // Assert
+        val storedAliases = hostTemplate.getCollection("notes").find().mapNotNull {
+            it.get("attachment", Document::class.java)?.getString("_class")
+        }
+        assertThat(storedAliases).contains("audio", "video")
+        assertThat(audio.items.map { it.id }).containsExactly("n3")
+        assertThat(video.items).isEmpty()
+    }
+
     private object UnsupportedRestriction : QueryConstraint
 
     @org.springframework.data.mongodb.core.mapping.Document(collection = "notes")
@@ -222,6 +258,7 @@ abstract class AbstractMongoFlowQueryRepositoryFactoryIT {
         val priority: Int,
         val archived: Boolean,
         val details: NoteDetails,
+        val attachment: Attachment? = null,
     )
 
     @org.springframework.data.mongodb.core.mapping.Document(collection = "foreignNotes")
@@ -234,6 +271,22 @@ abstract class AbstractMongoFlowQueryRepositoryFactoryIT {
     )
 
     data class NoteDetails(val label: String)
+
+    interface Attachment
+
+    /** Registered in the type registry by both Spring Boot lines. */
+    data class ImageAttachment(val url: String) : Attachment
+
+    /** Registered under its alias, which is what the host template stores as type metadata. */
+    @org.springframework.data.annotation.TypeAlias("audio")
+    data class AudioAttachment(val url: String) : Attachment
+
+    /** Registered under its class name, which differs from the stored alias. */
+    @org.springframework.data.annotation.TypeAlias("video")
+    data class VideoAttachment(val url: String) : Attachment
+
+    /** Deliberately missing from the type registry. */
+    data class FileAttachment(val fileName: String) : Attachment
 }
 
 /** Constraint accepted only by [UnarchivedNotesPipelineProvider]. */
@@ -265,6 +318,19 @@ open class MongoFlowQueryRepositoryFactoryTestConfiguration {
         databaseFactory: MongoDatabaseFactory,
         converter: MongoConverter,
     ): RecordingHostMongoTemplate = RecordingHostMongoTemplate(databaseFactory, converter)
+
+    /** Takes effect where the registry is built from contributors; Boot 3 lists the type in its own registry bean. */
+    @Bean
+    open fun noteAttachmentTypes(): TypeRegistrationContributor = TypeRegistrationContributor {
+        val image = AbstractMongoFlowQueryRepositoryFactoryIT.ImageAttachment::class
+        val audio = AbstractMongoFlowQueryRepositoryFactoryIT.AudioAttachment::class
+        val video = AbstractMongoFlowQueryRepositoryFactoryIT.VideoAttachment::class
+        listOf(
+            TypeRegistration(TypeRole.VALUE, image.java.name, image),
+            TypeRegistration(TypeRole.VALUE, "audio", audio),
+            TypeRegistration(TypeRole.VALUE, video.java.name, video),
+        )
+    }
 
     @Bean
     open fun unarchivedNotesPipelineProvider(): UnarchivedNotesPipelineProvider = UnarchivedNotesPipelineProvider()
