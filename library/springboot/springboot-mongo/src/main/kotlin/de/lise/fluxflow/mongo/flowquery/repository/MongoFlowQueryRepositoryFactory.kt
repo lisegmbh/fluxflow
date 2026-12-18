@@ -16,6 +16,9 @@ interface MongoFlowQueryRepositoryFactory {
      *
      * [MongoFlowQueryRepository.withConstraint] is supported and consults the application's
      * [FluxFlowMongoQueryPipelineProvider] beans, resolved on each constrained execution.
+     *
+     * @throws IllegalArgumentException if [rootType] is one of FluxFlow's own document types.
+     * Those are read through FluxFlow's guarded converter and must be queried through the FluxFlow services.
      */
     fun <T : Any> create(rootType: KClass<T>): MongoFlowQueryRepository<T>
 }
@@ -23,13 +26,19 @@ interface MongoFlowQueryRepositoryFactory {
 internal class DefaultMongoFlowQueryRepositoryFactory(
     private val mongoTemplate: MongoTemplate,
     private val translator: MongoQueryTranslator,
+    private val fluxFlowRootTypes: Set<Class<*>>,
     private val pipelineProviders: () -> List<FluxFlowMongoQueryPipelineProvider>,
 ) : MongoFlowQueryRepositoryFactory {
-    override fun <T : Any> create(rootType: KClass<T>): MongoFlowQueryRepository<T> =
-        MongoFlowQueryRepository(
+    override fun <T : Any> create(rootType: KClass<T>): MongoFlowQueryRepository<T> {
+        // The application's template would bypass the guarded converter for these types.
+        require(fluxFlowRootTypes.none { it.isAssignableFrom(rootType.java) }) {
+            "${rootType.java.name} is a FluxFlow document type and cannot be queried through this factory"
+        }
+        return MongoFlowQueryRepository(
             rootType.java,
             translator,
             MongoExecutor(mongoTemplate, rootType.java),
             pipelineProviders,
         )
+    }
 }

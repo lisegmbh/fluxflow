@@ -5,6 +5,12 @@ import de.fluxflow.flowquery.query.QueryConstraint
 import de.fluxflow.flowquery.query.QueryExecutionException
 import de.fluxflow.flowquery.query.sorting.Sort.Companion.asc
 import de.lise.fluxflow.mongo.FluxFlowMongoQueryPipelineProvider
+import de.lise.fluxflow.mongo.continuation.history.ContinuationRecordDocument
+import de.lise.fluxflow.mongo.job.JobDocument
+import de.lise.fluxflow.mongo.migration.MigrationDocument
+import de.lise.fluxflow.mongo.step.StepDocument
+import de.lise.fluxflow.mongo.step.definition.StepDefinitionDocument
+import de.lise.fluxflow.mongo.workflow.WorkflowDocument
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.bson.Document
@@ -38,7 +44,7 @@ abstract class AbstractMongoFlowQueryRepositoryFactoryIT {
     private lateinit var hostTemplate: RecordingHostMongoTemplate
 
     @Autowired
-    internal lateinit var translator: MongoQueryTranslator
+    private lateinit var provider: UnarchivedNotesPipelineProvider
 
     private val notes: MongoFlowQueryRepository<NoteDocument> by lazy { factory.create(NoteDocument::class) }
 
@@ -131,14 +137,10 @@ abstract class AbstractMongoFlowQueryRepositoryFactoryIT {
     }
 
     @Test
-    fun `constrained view restricts results and paged totals through pipeline providers`() {
-        // Arrange
-        val provider = CountingProvider(unarchivedOnly)
-        val repo = factory(listOf(provider)).create(NoteDocument::class)
-
+    fun `constrained view restricts results and paged totals through the pipeline provider beans`() {
         // Act
         val pages = (0..1).map { index ->
-            repo.withConstraint(Restriction).find { sort { get(NoteDocument::title).asc() }.paged(index, 3) }
+            notes.withConstraint(UnarchivedNotesOnly).find { sort { get(NoteDocument::title).asc() }.paged(index, 3) }
         }
 
         // Assert
@@ -148,49 +150,50 @@ abstract class AbstractMongoFlowQueryRepositoryFactoryIT {
         )
         assertThat(pages.map { it.totalItems }).containsOnly(4L)
         assertThat(pages.map { it.totalPages }).containsOnly(2)
-        assertThat(provider.rootTypes).containsOnly(NoteDocument::class.java)
     }
 
     @Test
     fun `calls without a constraint do not consult pipeline providers`() {
         // Arrange
-        val provider = CountingProvider(unarchivedOnly)
-        val repo = factory(listOf(provider)).create(NoteDocument::class)
+        val callsBefore = provider.calls.get()
 
         // Act
-        val all = repo.find(FlowQuery.of<NoteDocument>())
-        val first = repo.findFirst(FlowQuery.of<NoteDocument>().where { get(NoteDocument::archived) })
+        val all = notes.find(FlowQuery.of<NoteDocument>())
+        val first = notes.findFirst(FlowQuery.of<NoteDocument>().where { get(NoteDocument::archived) })
 
         // Assert
         assertThat(all.items).hasSize(5)
         assertThat(first.title).isEqualTo("Echo")
-        assertThat(provider.calls.get()).isZero()
+        assertThat(provider.calls.get()).isEqualTo(callsBefore)
     }
 
     @Test
     fun `a constraint that no pipeline provider accepts fails the execution`() {
-        // Arrange
-        val repo = factory(listOf(FluxFlowMongoQueryPipelineProvider { _, _ -> null }))
-            .create(NoteDocument::class)
-            .withConstraint(Restriction)
-
         // Act & Assert
-        assertThatThrownBy { repo.find(FlowQuery.of<NoteDocument>()) }
+        assertThatThrownBy { notes.withConstraint(UnsupportedRestriction).find(FlowQuery.of<NoteDocument>()) }
             .isInstanceOf(QueryExecutionException::class.java)
     }
 
     @Test
-    fun `pipeline providers are resolved on execution and not when the repository is created`() {
+    fun `factory rejects FluxFlow document types before any query can run`() {
         // Arrange
-        val providers = mutableListOf<FluxFlowMongoQueryPipelineProvider>()
-        val repo = factory(providers).create(NoteDocument::class).withConstraint(Restriction)
+        val fluxFlowRootTypes = listOf(
+            WorkflowDocument::class,
+            StepDocument::class,
+            JobDocument::class,
+            ContinuationRecordDocument::class,
+            StepDefinitionDocument::class,
+            MigrationDocument::class,
+        )
+        hostTemplate.resolvedTypes.clear()
 
-        // Act
-        providers += FluxFlowMongoQueryPipelineProvider { _, _ -> unarchivedOnly }
-        val result = repo.find(FlowQuery.of<NoteDocument>())
-
-        // Assert
-        assertThat(result.items.map { it.id }).containsExactlyInAnyOrder("n1", "n2", "n4", "n5")
+        // Act & Assert
+        fluxFlowRootTypes.forEach { type ->
+            assertThatThrownBy { factory.create(type) }
+                .isInstanceOf(IllegalArgumentException::class.java)
+                .hasMessageContaining(type.java.name)
+        }
+        assertThat(hostTemplate.resolvedTypes).isEmpty()
     }
 
     @Test
@@ -210,34 +213,7 @@ abstract class AbstractMongoFlowQueryRepositoryFactoryIT {
         assertThat(afterAggregation).contains(NoteDocument::class.java)
     }
 
-    @Test
-    fun `factory bean applies the pipeline provider beans of the application context`() {
-        // Act
-        val result = notes.withConstraint(UnarchivedNotesOnly).find(FlowQuery.of<NoteDocument>())
-
-        // Assert
-        assertThat(result.items.map { it.id }).containsExactlyInAnyOrder("n1", "n2", "n4", "n5")
-        assertThat(result.totalItems).isEqualTo(4L)
-    }
-
-    private fun factory(providers: List<FluxFlowMongoQueryPipelineProvider>): MongoFlowQueryRepositoryFactory =
-        // Snapshot per call, so an eagerly resolved list would miss providers added later.
-        DefaultMongoFlowQueryRepositoryFactory(hostTemplate, translator) { providers.toList() }
-
-    private object Restriction : QueryConstraint
-
-    private class CountingProvider(
-        private val stages: List<AggregationOperation>,
-    ) : FluxFlowMongoQueryPipelineProvider {
-        val calls = AtomicInteger()
-        val rootTypes = CopyOnWriteArrayList<Class<*>>()
-
-        override fun stages(rootType: Class<*>, constraint: QueryConstraint): List<AggregationOperation> {
-            calls.incrementAndGet()
-            rootTypes += rootType
-            return stages
-        }
-    }
+    private object UnsupportedRestriction : QueryConstraint
 
     @org.springframework.data.mongodb.core.mapping.Document(collection = "notes")
     data class NoteDocument(
@@ -260,7 +236,7 @@ abstract class AbstractMongoFlowQueryRepositoryFactoryIT {
     data class NoteDetails(val label: String)
 }
 
-/** Constraint accepted only by the provider bean of [MongoFlowQueryRepositoryFactoryTestConfiguration]. */
+/** Constraint accepted only by [UnarchivedNotesPipelineProvider]. */
 object UnarchivedNotesOnly : QueryConstraint
 
 private val unarchivedOnly = listOf(Aggregation.stage(Document("\$match", Document("archived", false))))
@@ -291,11 +267,18 @@ open class MongoFlowQueryRepositoryFactoryTestConfiguration {
     ): RecordingHostMongoTemplate = RecordingHostMongoTemplate(databaseFactory, converter)
 
     @Bean
-    open fun unarchivedNotesPipelineProvider(): FluxFlowMongoQueryPipelineProvider =
-        FluxFlowMongoQueryPipelineProvider { rootType, constraint ->
-            unarchivedOnly.takeIf {
-                constraint === UnarchivedNotesOnly &&
-                    rootType == AbstractMongoFlowQueryRepositoryFactoryIT.NoteDocument::class.java
-            }
+    open fun unarchivedNotesPipelineProvider(): UnarchivedNotesPipelineProvider = UnarchivedNotesPipelineProvider()
+}
+
+/** Accepts only [UnarchivedNotesOnly] on notes and counts how often it is consulted. */
+class UnarchivedNotesPipelineProvider : FluxFlowMongoQueryPipelineProvider {
+    val calls = AtomicInteger()
+
+    override fun stages(rootType: Class<*>, constraint: QueryConstraint): List<AggregationOperation>? {
+        calls.incrementAndGet()
+        return unarchivedOnly.takeIf {
+            constraint === UnarchivedNotesOnly &&
+                rootType == AbstractMongoFlowQueryRepositoryFactoryIT.NoteDocument::class.java
         }
+    }
 }

@@ -709,7 +709,18 @@ so results are read with your own converters and type mapping.
 It supports the same filtering, sorting, projection, pagination
 and first/single lookups as the built-in repositories.
 
+The factory is meant for your own document types.
+`create` rejects FluxFlow's own document types, such as `WorkflowDocument`, with an `IllegalArgumentException`;
+query those through the FluxFlow services.
+
 ### Migrating from QueryableRepositoryImpl
+
+!!! warning "Same template and database required"
+    `QueryableRepositoryImpl` queries the `MongoTemplate` you pass to it.
+    The factory always uses the `MongoTemplate` that Spring injects into FluxFlow's Mongo configuration.
+    This migration is only equivalent if the existing repository uses that same template and database.
+    A second template you selected explicitly is not carried over:
+    the query would still succeed, but read the same collection name from the default database.
 
 Repositories built on the deprecated `de.lise.fluxflow.mongo.query` API
 needed a `DocumentFilter` per document type and a `QueryableRepositoryImpl` subclass:

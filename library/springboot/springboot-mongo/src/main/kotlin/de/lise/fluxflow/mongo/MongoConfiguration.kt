@@ -138,8 +138,13 @@ open class MongoConfiguration {
     internal open fun mongoFlowQueryRepositoryFactory(
         hostTemplate: MongoTemplate,
         queryTranslator: MongoQueryTranslator,
+        access: FluxFlowMongoAccess,
         pipelineProviders: ObjectProvider<FluxFlowMongoQueryPipelineProvider>,
-    ): MongoFlowQueryRepositoryFactory = DefaultMongoFlowQueryRepositoryFactory(hostTemplate, queryTranslator) {
+    ): MongoFlowQueryRepositoryFactory = DefaultMongoFlowQueryRepositoryFactory(
+        hostTemplate,
+        queryTranslator,
+        access.typeAliases.rootTypes,
+    ) {
         pipelineProviders.orderedStream().toList()
     }
 }
