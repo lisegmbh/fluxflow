@@ -137,12 +137,20 @@ open class MongoConfiguration {
     @Bean("mongoFlowQueryRepositoryFactory")
     internal open fun mongoFlowQueryRepositoryFactory(
         hostTemplate: MongoTemplate,
-        queryTranslator: MongoQueryTranslator,
+        subclassProvider: SubclassProvider,
         access: FluxFlowMongoAccess,
         pipelineProviders: ObjectProvider<FluxFlowMongoQueryPipelineProvider>,
     ): MongoFlowQueryRepositoryFactory = DefaultMongoFlowQueryRepositoryFactory(
         hostTemplate,
-        queryTranslator,
+        // Own compiler: application types are often missing from the registry, so a type check
+        // that cannot match fails here, while FluxFlow's own queries keep their behaviour.
+        MongoQueryTranslator(
+            MongoCompiler(
+                subclassProvider,
+                config = MongoCompilerConfig(typeFieldName = access.typeKey),
+                rejectUnmatchableTypeChecks = true,
+            )
+        ),
         access.typeAliases.rootTypes,
     ) {
         pipelineProviders.orderedStream().toList()

@@ -7,6 +7,7 @@ import de.fluxflow.flowquery.expression.ExpressionExtensions.Logical.or
 import de.fluxflow.flowquery.expression.ExpressionExtensions.Strings.endsWith
 import de.fluxflow.flowquery.expression.ExpressionExtensions.Strings.startsWith
 import de.fluxflow.flowquery.expression.compilation.CompilationException
+import de.fluxflow.flowquery.query.QueryExecutionException
 import de.lise.fluxflow.mongo.flowquery.expression.compilation.mapping.MongoCompilerMapper
 import de.lise.fluxflow.mongo.flowquery.expression.compilation.token.*
 import org.assertj.core.api.Assertions.assertThat
@@ -117,6 +118,22 @@ class MongoCompilerTest {
         // Assert
         assertThat(result.result).isInstanceOf(StatementOperationToken::class.java)
         verify(mockSubclassProvider).findSubclasses(mockClass)
+    }
+
+    @Test
+    fun `compile should reject a type check that no registered type can satisfy`() {
+        // Arrange
+        whenever(mockSubclassProvider.findSubclasses(TestUser::class)).thenReturn(emptySet())
+        val isTypeExpression = mock<IsTypeExpression<TestUser, TestUser, TestUser>>()
+        whenever(isTypeExpression.instance).thenReturn(Expression.root<TestUser>())
+        whenever(isTypeExpression.requiredType).thenReturn(TestUser::class)
+        val rejectingCompiler = MongoCompiler(mockSubclassProvider, rejectUnmatchableTypeChecks = true)
+
+        // Act & Assert
+        assertThatThrownBy { rejectingCompiler.compile(isTypeExpression) }
+            .isInstanceOf(QueryExecutionException::class.java)
+            .hasMessageContaining(TestUser::class.java.name)
+        assertThat(compiler.compile(isTypeExpression).result).isInstanceOf(StatementOperationToken::class.java)
     }
 
     @Test

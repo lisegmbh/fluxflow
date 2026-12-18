@@ -1,6 +1,7 @@
 package de.lise.fluxflow.mongo
 
 import de.lise.fluxflow.mongo.docker.ConditionalOnDocker
+import de.lise.fluxflow.mongo.flowquery.repository.AbstractMongoFlowQueryRepositoryFactoryIT
 import de.lise.fluxflow.mongo.flowquery.repository.MongoQueryRepositoryIT
 import de.lise.fluxflow.mongo.security.DocumentTypeGuardIT
 import de.lise.fluxflow.mongo.workflow.WorkflowMongoPersistenceIT
@@ -38,9 +39,12 @@ open class IntegrationTestConfig {
             testType(TypeRole.VALUE, WorkflowMongoPersistenceIT.NestedTestModel::class.java),
             testType(TypeRole.MODEL, DocumentTypeGuardIT.TestModel::class.java),
             testType(TypeRole.VALUE, MongoQueryRepositoryIT.NestedTestDocument::class.java),
+            testType(TypeRole.VALUE, AbstractMongoFlowQueryRepositoryFactoryIT.ImageAttachment::class.java),
+            testType(TypeRole.VALUE, AbstractMongoFlowQueryRepositoryFactoryIT.AudioAttachment::class.java, "audio"),
+            testType(TypeRole.VALUE, AbstractMongoFlowQueryRepositoryFactoryIT.VideoAttachment::class.java),
         ),
     )
 
-    private fun testType(role: TypeRole, type: Class<*>): TypeManifestEntry =
-        TypeManifestEntry(role, type.name, type.name, "Boot 3 Mongo integration test fixture")
+    private fun testType(role: TypeRole, type: Class<*>, key: String = type.name): TypeManifestEntry =
+        TypeManifestEntry(role, key, type.name, "Boot 3 Mongo integration test fixture")
 }

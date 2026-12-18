@@ -531,7 +531,10 @@ query.where { root ->
 
 For MongoDB repositories, the type check uses the application's configured Mongo type metadata
 field. The check includes the specified concrete type and its non-abstract subtypes declared as
-`model` or `value` entries in the trusted type registry.
+`model` or `value` entries in the [trusted type registry](type-manifest.md).
+If no registered type is assignable to the requested type, the check matches no document.
+On [application-defined collections](#querying-application-defined-mongo-collections)
+the query fails instead, with a `QueryExecutionException` that names the type.
 
 **Usage:**
 
@@ -547,7 +550,9 @@ query.where { root ->
     - Uses the context-local immutable type registry
 
 !!! warning "Common Pitfalls"
-    - Undeclared model or value types are intentionally excluded
+    - Undeclared model or value types are intentionally excluded:
+      their documents are not found
+    - Interfaces and abstract classes contribute nothing; register each concrete subtype
     - Relies on the configured Mongo type metadata field being present
     - Class name or package changes affect existing queries
 
@@ -559,11 +564,29 @@ abstract class Address
 class ShippingAddress : Address()
 class BillingAddress : Address()
 
-// Query will match both ShippingAddress and any non-abstract subclass of ShippingAddress
+// Register every concrete subtype that queries should find.
+// Registering only the abstract Address would match nothing.
+@Bean
+fun addressTypes() = TypeRegistrationContributor {
+    listOf(
+        TypeRegistration(TypeRole.VALUE, ShippingAddress::class.java.name, ShippingAddress::class),
+        TypeRegistration(TypeRole.VALUE, BillingAddress::class.java.name, BillingAddress::class),
+    )
+}
+
+// Matches ShippingAddress and any registered non-abstract subclass of it
 query.where { root ->
     get(User::address).isType(ShippingAddress::class)
 }
+
+// Matches both registered subtypes
+query.where { root ->
+    get(User::address).isType(Address::class)
+}
 ```
+
+The [trusted type manifest](type-manifest.md) page describes the registration options,
+including the Gradle plugin as an alternative to the contributor bean.
 
 #### asType
 
@@ -780,5 +803,16 @@ so a provider should return `null` for document types it does not handle.
     It compiles to an `$in` match on the type metadata field
     against the keys and binary class names of the non-abstract `model` and `value` entries
     of FluxFlow's trusted type registry that are assignable to the requested type.
-    A polymorphic application type that is not registered there, including the requested type itself,
-    contributes no value to that match, so its documents are not found.
+
+    If no registered type is assignable to the requested type,
+    the query fails with a `QueryExecutionException` that names the type.
+    To query such a type, register it and its concrete subtypes
+    as `value` entries in the [type registry](type-manifest.md).
+    Documents written through your `MongoTemplate` carry the binary class name as type metadata,
+    which a registration matches.
+    A type mapped with `@TypeAlias` is stored under that alias instead
+    and only matches if the alias is also the registered key.
+
+    Registered subtypes are the complete inventory:
+    if only some subtypes of the requested type are registered,
+    documents of the others are still not found.
