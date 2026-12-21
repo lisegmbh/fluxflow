@@ -80,6 +80,17 @@ subprojects {
         }
     }
 
+    // The Dokka worker runs on the Kotlin stdlib embedded in Gradle. Keep the Spring
+    // BOM from forcing a newer kotlin-reflect onto Dokka's tool classpath, which
+    // fails with NoSuchMethodError as soon as kotlin.version is ahead of Gradle.
+    configurations.matching { it.name.startsWith("dokka") }.configureEach {
+        resolutionStrategy.eachDependency {
+            if (requested.group == "org.jetbrains.kotlin") {
+                useVersion(embeddedKotlinVersion)
+            }
+        }
+    }
+
     dependencies {
         // Test
         testImplementation("org.mockito.kotlin:mockito-kotlin:6.4.0")
